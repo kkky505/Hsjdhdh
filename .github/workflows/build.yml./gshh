@@ -1,0 +1,101 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Montar a pasta www
+        run: |
+          mkdir -p www
+          cp index.html config.js manifest.webmanifest icon.svg icon-*.png www/
+
+      - name: Instalar o Capacitor
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Criar o projeto Android
+        run: |
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.tlytb.app",
+            "appName": "TLYTB",
+            "webDir": "www",
+            "server": { "androidScheme": "https" }
+          }
+          JSON
+          npx cap add android
+          npx cap sync android
+
+      - name: Aplicar o ícone do TLYTB
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import os
+          res = "android/app/src/main/res"
+          BARS = [(132, 130), (228, 230), (324, 170)]
+
+          def draw(size, scale, bg):
+              S = 4
+              n = size * S
+              im = Image.new("RGBA", (n, n), bg)
+              d = ImageDraw.Draw(im)
+              u = n * scale / 512
+              off = n * (1 - scale) / 2
+              for x, h in BARS:
+                  d.rounded_rectangle(
+                      [off + x * u, off + (256 - h / 2) * u, off + (x + 56) * u, off + (256 + h / 2) * u],
+                      radius=28 * u, fill="white")
+              return im.resize((size, size), Image.LANCZOS)
+
+          legacy = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          for dens, px in legacy.items():
+              folder = f"{res}/mipmap-{dens}"
+              os.makedirs(folder, exist_ok=True)
+              icon = draw(px, 1.0, (255, 0, 51, 255))
+              icon.save(f"{folder}/ic_launcher.png")
+              icon.save(f"{folder}/ic_launcher_round.png")
+              draw(px * 9 // 4, 0.8, (0, 0, 0, 0)).save(f"{folder}/ic_launcher_foreground.png")
+
+          os.makedirs(f"{res}/values", exist_ok=True)
+          with open(f"{res}/values/ic_launcher_background.xml", "w") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FF0033</color>\n</resources>\n')
+          PY
+
+      - name: Gerar o APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Guardar o APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlytb-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
